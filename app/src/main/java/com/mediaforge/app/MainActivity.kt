@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.mediaforge.app.ui.converter.MediaConverterScreen
+import com.mediaforge.app.ui.MediaForgeApp
 import com.mediaforge.app.ui.theme.MediaForgeTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MediaForgeTheme {
-                MediaConverterScreen()
+                MediaForgeApp()
             }
         }
     }

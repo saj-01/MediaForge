@@ -11,6 +11,7 @@ import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFprobeKit
 import com.mediaforge.app.service.EncodingService
+import com.mediaforge.app.templates.CommandTemplate
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -203,7 +204,17 @@ class MediaConverterViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun selectPreset(presetMode: PresetMode) {
-        updateSettings { it.copy(presetMode = presetMode) }
+        localState.update { state ->
+            state.copy(
+                settings = state.settings.copy(
+                    presetMode = presetMode,
+                    editFlagsEnabled = false,
+                    customFlags = "",
+                    customOutputExtension = null,
+                    activeTemplateName = null
+                )
+            )
+        }
     }
 
     fun updateHevcCrf(crf: Int) {
@@ -241,13 +252,23 @@ class MediaConverterViewModel(application: Application) : AndroidViewModel(appli
     fun toggleEditFlags(enabled: Boolean) {
         localState.update { state ->
             val generated = FfmpegCommandBuilder.buildFlags(state.settings, state.av1Encoder)
+            val defaultExt = FfmpegCommandBuilder.outputExtension(
+                state.settings.copy(editFlagsEnabled = false, customOutputExtension = null),
+                state.selectedFiles.firstOrNull()
+            )
             val newSettings = state.settings.copy(
                 editFlagsEnabled = enabled,
                 customFlags = if (enabled) {
                     state.settings.customFlags.ifBlank { generated }
                 } else {
                     ""
-                }
+                },
+                customOutputExtension = if (enabled) {
+                    state.settings.customOutputExtension ?: defaultExt
+                } else {
+                    null
+                },
+                activeTemplateName = if (enabled) state.settings.activeTemplateName else null
             )
             state.copy(settings = newSettings)
         }
@@ -256,6 +277,30 @@ class MediaConverterViewModel(application: Application) : AndroidViewModel(appli
     fun updateCustomFlags(flags: String) {
         localState.update { state ->
             state.copy(settings = state.settings.copy(customFlags = flags))
+        }
+    }
+
+    fun updateCustomOutputExtension(extension: String) {
+        localState.update { state ->
+            state.copy(
+                settings = state.settings.copy(
+                    customOutputExtension = extension.trim().removePrefix(".").lowercase()
+                )
+            )
+        }
+    }
+
+    fun applyTemplate(template: CommandTemplate) {
+        localState.update { state ->
+            state.copy(
+                isCommandExpanded = true,
+                settings = state.settings.copy(
+                    editFlagsEnabled = true,
+                    customFlags = template.flags,
+                    customOutputExtension = template.outputExtension,
+                    activeTemplateName = template.title
+                )
+            )
         }
     }
 

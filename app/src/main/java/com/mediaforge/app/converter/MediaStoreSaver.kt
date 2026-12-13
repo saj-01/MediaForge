@@ -3,11 +3,20 @@ package com.mediaforge.app.converter
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+data class SavedMediaResult(
+    val uri: Uri?,
+    val displayPath: String,
+    val mimeType: String
+)
 
 object MediaStoreSaver {
 
@@ -17,8 +26,9 @@ object MediaStoreSaver {
         displayName: String,
         extension: String,
         isAudioOnly: Boolean
-    ): String {
+    ): SavedMediaResult {
         val mimeType = mimeTypeForExtension(extension, isAudioOnly)
+        val broadMimeType = if (isAudioOnly) "audio/*" else "video/*"
         val relativeFolder = if (isAudioOnly) {
             "${Environment.DIRECTORY_MUSIC}/MediaForge"
         } else {
@@ -54,7 +64,11 @@ object MediaStoreSaver {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 resolver.update(itemUri, publishValues, null, null)
-                return "$relativeFolder/$displayName"
+                return SavedMediaResult(
+                    uri = itemUri,
+                    displayPath = "$relativeFolder/$displayName",
+                    mimeType = broadMimeType
+                )
             } catch (e: Exception) {
                 resolver.delete(itemUri, null, null)
                 throw e
@@ -70,13 +84,22 @@ object MediaStoreSaver {
                     input.copyTo(output)
                 }
             }
+            var scannedUri: Uri? = null
+            val latch = CountDownLatch(1)
             MediaScannerConnection.scanFile(
                 context,
                 arrayOf(targetFile.absolutePath),
-                arrayOf(mimeType),
-                null
+                arrayOf(mimeType)
+            ) { _, uri ->
+                scannedUri = uri
+                latch.countDown()
+            }
+            latch.await(3, TimeUnit.SECONDS)
+            return SavedMediaResult(
+                uri = scannedUri,
+                displayPath = "$relativeFolder/${targetFile.name}",
+                mimeType = broadMimeType
             )
-            return "$relativeFolder/${targetFile.name}"
         }
     }
 
@@ -98,11 +121,16 @@ object MediaStoreSaver {
         return when (extension.lowercase()) {
             "mkv" -> "video/x-matroska"
             "mp4" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "ts" -> "video/mp2t"
             "opus" -> "audio/opus"
             "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
             "mp3" -> "audio/mpeg"
             "flac" -> "audio/flac"
             "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
             "mka" -> "audio/x-matroska"
             else -> if (isAudioOnly) "audio/*" else "video/*"
         }

@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,7 +50,6 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,7 +57,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -69,8 +65,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,8 +82,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mediaforge.app.converter.AudioOption
 import com.mediaforge.app.converter.CompletionBannerState
 import com.mediaforge.app.converter.EncodeProgressState
@@ -99,19 +91,19 @@ import com.mediaforge.app.converter.HevcSpeedPreset
 import com.mediaforge.app.converter.LogLine
 import com.mediaforge.app.converter.MediaConverterUiState
 import com.mediaforge.app.converter.MediaConverterViewModel
+import com.mediaforge.app.converter.OpenMediaHelper
 import com.mediaforge.app.converter.PresetMode
 import com.mediaforge.app.converter.SelectedMediaItem
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaConverterScreen(
-    viewModel: MediaConverterViewModel = viewModel()
+fun EncodeTabContent(
+    modifier: Modifier = Modifier,
+    uiState: MediaConverterUiState,
+    viewModel: MediaConverterViewModel
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
 
     val openMultipleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -129,14 +121,95 @@ fun MediaConverterScreen(
         }
     }
 
+    val mediaMimeTypes = arrayOf("video/*", "audio/*")
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        uiState.completionBanner?.let { banner ->
+            CompletionBanner(
+                banner = banner,
+                onOpen = {
+                    OpenMediaHelper.openMediaUri(
+                        context = context,
+                        uri = banner.outputUri,
+                        mimeType = banner.outputMimeType
+                    )
+                },
+                onDismiss = viewModel::dismissBanner
+            )
+        }
+
+        if (uiState.progress.isRunning) {
+            EncodeProgressCard(
+                progress = uiState.progress,
+                onCancelEncode = viewModel::cancelEncode
+            )
+        }
+
+        FileSelectionCard(
+            files = uiState.selectedFiles,
+            isEncoding = uiState.progress.isRunning,
+            onPickFiles = { openMultipleLauncher.launch(mediaMimeTypes) },
+            onAddMoreFiles = { appendMultipleLauncher.launch(mediaMimeTypes) },
+            onRemoveFile = { item -> viewModel.removeFile(item.uri) },
+            onClearFiles = viewModel::clearFiles
+        )
+
+        PresetConfigurationCard(
+            settings = uiState.settings,
+            av1Encoder = uiState.av1Encoder,
+            isEncoding = uiState.progress.isRunning,
+            onSelectPreset = viewModel::selectPreset,
+            onHevcCrfChange = viewModel::updateHevcCrf,
+            onHevcSpeedChange = viewModel::updateHevcSpeed,
+            onH264CrfChange = viewModel::updateH264Crf,
+            onAv1CrfChange = viewModel::updateAv1Crf,
+            onHardwareCodecChange = viewModel::updateHardwareCodec,
+            onAudioOptionChange = viewModel::updateAudioOption
+        )
+
+        CommandPreviewCard(
+            isExpanded = uiState.isCommandExpanded,
+            commandPreview = uiState.commandPreview,
+            editFlagsEnabled = uiState.settings.editFlagsEnabled,
+            customFlags = uiState.settings.customFlags,
+            customOutputExtension = uiState.settings.customOutputExtension.orEmpty(),
+            activeTemplateName = uiState.settings.activeTemplateName,
+            isEncoding = uiState.progress.isRunning,
+            onToggleExpand = viewModel::toggleCommandExpanded,
+            onToggleEditFlags = viewModel::toggleEditFlags,
+            onCustomFlagsChange = viewModel::updateCustomFlags,
+            onCustomOutputExtensionChange = viewModel::updateCustomOutputExtension
+        )
+
+        ConsoleLogsCard(
+            isExpanded = uiState.isConsoleExpanded,
+            logs = uiState.consoleLogs,
+            onToggleExpand = viewModel::toggleConsoleExpanded
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun EncodeActionBar(
+    uiState: MediaConverterUiState,
+    viewModel: MediaConverterViewModel
+) {
+    val context = LocalContext.current
+    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Proceed with foreground service encoding regardless of permission choice.
         viewModel.startEncode()
     }
-
-    val mediaMimeTypes = arrayOf("video/*", "audio/*")
 
     val handleStartEncode: () -> Unit = {
         if (
@@ -154,94 +227,63 @@ fun MediaConverterScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "MediaForge",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
-            )
-        },
-        bottomBar = {
-            EncodeBottomBar(
-                uiState = uiState,
-                onStartEncode = handleStartEncode,
-                onCancelEncode = viewModel::cancelEncode
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            uiState.completionBanner?.let { banner ->
-                CompletionBanner(
-                    banner = banner,
-                    onDismiss = viewModel::dismissBanner
-                )
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 1.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                if (uiState.progress.isRunning) {
+                    FilledTonalButton(
+                        onClick = viewModel::cancelEncode,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Cancel Encode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    val fileCount = uiState.selectedFiles.size
+                    val buttonText = when {
+                        fileCount > 1 -> "Start Encode ($fileCount files)"
+                        else -> "Start Encode"
+                    }
+                    Button(
+                        onClick = handleStartEncode,
+                        enabled = fileCount > 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = buttonText,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
-
-            if (uiState.progress.isRunning) {
-                EncodeProgressCard(
-                    progress = uiState.progress,
-                    onCancelEncode = viewModel::cancelEncode
-                )
-            }
-
-            FileSelectionCard(
-                files = uiState.selectedFiles,
-                isEncoding = uiState.progress.isRunning,
-                onPickFiles = { openMultipleLauncher.launch(mediaMimeTypes) },
-                onAddMoreFiles = { appendMultipleLauncher.launch(mediaMimeTypes) },
-                onRemoveFile = { item -> viewModel.removeFile(item.uri) },
-                onClearFiles = viewModel::clearFiles
-            )
-
-            PresetConfigurationCard(
-                settings = uiState.settings,
-                av1Encoder = uiState.av1Encoder,
-                isEncoding = uiState.progress.isRunning,
-                onSelectPreset = viewModel::selectPreset,
-                onHevcCrfChange = viewModel::updateHevcCrf,
-                onHevcSpeedChange = viewModel::updateHevcSpeed,
-                onH264CrfChange = viewModel::updateH264Crf,
-                onAv1CrfChange = viewModel::updateAv1Crf,
-                onHardwareCodecChange = viewModel::updateHardwareCodec,
-                onAudioOptionChange = viewModel::updateAudioOption
-            )
-
-            CommandPreviewCard(
-                isExpanded = uiState.isCommandExpanded,
-                commandPreview = uiState.commandPreview,
-                editFlagsEnabled = uiState.settings.editFlagsEnabled,
-                customFlags = uiState.settings.customFlags,
-                isEncoding = uiState.progress.isRunning,
-                onToggleExpand = viewModel::toggleCommandExpanded,
-                onToggleEditFlags = viewModel::toggleEditFlags,
-                onCustomFlagsChange = viewModel::updateCustomFlags
-            )
-
-            ConsoleLogsCard(
-                isExpanded = uiState.isConsoleExpanded,
-                logs = uiState.consoleLogs,
-                onToggleExpand = viewModel::toggleConsoleExpanded
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
@@ -762,10 +804,13 @@ private fun CommandPreviewCard(
     commandPreview: String,
     editFlagsEnabled: Boolean,
     customFlags: String,
+    customOutputExtension: String,
+    activeTemplateName: String?,
     isEncoding: Boolean,
     onToggleExpand: () -> Unit,
     onToggleEditFlags: (Boolean) -> Unit,
-    onCustomFlagsChange: (String) -> Unit
+    onCustomFlagsChange: (String) -> Unit,
+    onCustomOutputExtensionChange: (String) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -784,6 +829,7 @@ private fun CommandPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -799,10 +845,13 @@ private fun CommandPreviewCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (editFlagsEnabled) {
+                        val tag = activeTemplateName ?: "Custom"
                         Text(
-                            text = "• Custom",
+                            text = "• $tag",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -855,18 +904,31 @@ private fun CommandPreviewCard(
                     }
 
                     AnimatedVisibility(visible = editFlagsEnabled) {
-                        OutlinedTextField(
-                            value = customFlags,
-                            onValueChange = onCustomFlagsChange,
-                            enabled = !isEncoding,
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("FFmpeg flags") },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            minLines = 2,
-                            maxLines = 4
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = customOutputExtension,
+                                onValueChange = onCustomOutputExtensionChange,
+                                enabled = !isEncoding,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Output extension (e.g. mkv, mp4, opus)") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                            OutlinedTextField(
+                                value = customFlags,
+                                onValueChange = onCustomFlagsChange,
+                                enabled = !isEncoding,
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("FFmpeg flags") },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                minLines = 2,
+                                maxLines = 4
+                            )
+                        }
                     }
                 }
             }
@@ -1132,6 +1194,7 @@ private fun EncodeProgressCard(
 @Composable
 private fun CompletionBanner(
     banner: CompletionBannerState,
+    onOpen: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val containerColor = if (banner.isSuccess) {
@@ -1159,7 +1222,7 @@ private fun CompletionBanner(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
                     imageVector = if (banner.isSuccess) {
@@ -1182,6 +1245,18 @@ private fun CompletionBanner(
                         style = MaterialTheme.typography.bodySmall,
                         color = contentColor.copy(alpha = 0.9f)
                     )
+                }
+                if (banner.outputUri != null) {
+                    TextButton(
+                        onClick = onOpen,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Open",
+                            color = contentColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
@@ -1208,74 +1283,6 @@ private fun CompletionBanner(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EncodeBottomBar(
-    uiState: MediaConverterUiState,
-    onStartEncode: () -> Unit,
-    onCancelEncode: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        tonalElevation = 2.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                if (uiState.progress.isRunning) {
-                    FilledTonalButton(
-                        onClick = onCancelEncode,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Cancel Encode",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    val fileCount = uiState.selectedFiles.size
-                    val buttonText = when {
-                        fileCount > 1 -> "Start Encode ($fileCount files)"
-                        else -> "Start Encode"
-                    }
-                    Button(
-                        onClick = onStartEncode,
-                        enabled = fileCount > 0,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = buttonText,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
             }
         }

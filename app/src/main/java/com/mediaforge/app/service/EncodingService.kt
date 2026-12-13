@@ -27,7 +27,7 @@ import com.mediaforge.app.converter.EncodingRepository
 import com.mediaforge.app.converter.FfmpegCommandBuilder
 import com.mediaforge.app.converter.MediaStoreSaver
 import com.mediaforge.app.converter.PendingEncodeJob
-import com.mediaforge.app.converter.PresetMode
+import com.mediaforge.app.converter.SavedMediaResult
 import com.mediaforge.app.converter.SelectedMediaItem
 import java.io.File
 import java.util.Locale
@@ -124,9 +124,9 @@ class EncodingService : Service() {
     }
 
     private suspend fun runBatch(job: PendingEncodeJob) {
-        val savedPaths = mutableListOf<String>()
+        val savedResults = mutableListOf<SavedMediaResult>()
         var failureMessage: String? = null
-        val isAudioOnly = job.settings.presetMode == PresetMode.AUDIO_ONLY
+        var lastWasAudioOnly = false
 
         EncodingRepository.clearLogs()
         EncodingRepository.clearBanner()
@@ -215,14 +215,20 @@ class EncodingService : Service() {
                     }
 
                     ReturnCode.isSuccess(returnCode) -> {
-                        val savedPath = MediaStoreSaver.saveToMediaStore(
+                        val isAudioDest = FfmpegCommandBuilder.isAudioDestination(
+                            settings = job.settings,
+                            outputExtension = outExt,
+                            activeFlags = job.activeFlags
+                        )
+                        lastWasAudioOnly = isAudioDest
+                        val savedResult = MediaStoreSaver.saveToMediaStore(
                             context = applicationContext,
                             sourceFile = tempOutput,
                             displayName = outDisplayName,
                             extension = outExt,
-                            isAudioOnly = isAudioOnly
+                            isAudioOnly = isAudioDest
                         )
-                        savedPaths.add(savedPath)
+                        savedResults.add(savedResult)
                     }
 
                     else -> {
@@ -245,16 +251,19 @@ class EncodingService : Service() {
             unregisterGlobalCallbacks()
             EncodingRepository.flushLogs()
 
-            val destinationFolder = if (isAudioOnly) "Music/MediaForge" else "Movies/MediaForge"
+            val destinationFolder = if (lastWasAudioOnly) "Music/MediaForge" else "Movies/MediaForge"
+            val latestSaved = savedResults.lastOrNull()
             val banner = when {
                 isCancelRequested -> CompletionBannerState(
                     isSuccess = false,
                     title = "Encode cancelled",
-                    subtitle = if (savedPaths.isNotEmpty()) {
-                        "${savedPaths.size} file(s) saved before cancellation."
+                    subtitle = if (savedResults.isNotEmpty()) {
+                        "${savedResults.size} file(s) saved before cancellation."
                     } else {
                         "No files were saved."
-                    }
+                    },
+                    outputUri = latestSaved?.uri,
+                    outputMimeType = latestSaved?.mimeType
                 )
 
                 failureMessage != null -> CompletionBannerState(
@@ -266,9 +275,15 @@ class EncodingService : Service() {
 
                 else -> CompletionBannerState(
                     isSuccess = true,
-                    title = if (savedPaths.size == 1) "Saved to $destinationFolder" else "Saved ${savedPaths.size} files",
-                    subtitle = savedPaths.joinToString("\n")
+                    title = if (savedResults.size == 1) "Saved to $destinationFolder" else "Saved ${savedResults.size} files",
+                    subtitle = savedResults.joinToString("\n") { it.displayPath },
+                    outputUri = latestSaved?.uri,
+                    outputMimeType = latestSaved?.mimeType
                 )
+            }
+
+            if (!isCancelRequested && failureMessage == null && latestSaved != null) {
+                postCompletionNotification(banner, latestSaved)
             }
 
             EncodingRepository.completeWithBanner(banner)
@@ -441,7 +456,7 @@ class EncodingService : Service() {
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val progressChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Media encoding",
                 NotificationManager.IMPORTANCE_LOW
@@ -449,7 +464,16 @@ class EncodingService : Service() {
                 description = "Shows progress for active MediaForge conversions"
                 setShowBadge(false)
             }
-            notificationManager.createNotificationChannel(channel)
+            val completeChannel = NotificationChannel(
+                COMPLETE_CHANNEL_ID,
+                "Completed encodes",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Notifies when an encode finishes"
+                setSound(null, null)
+            }
+            notificationManager.createNotificationChannel(progressChannel)
+            notificationManager.createNotificationChannel(completeChannel)
         }
     }
 
@@ -523,6 +547,42 @@ class EncodingService : Service() {
         return builder.build()
     }
 
+    private fun postCompletionNotification(
+        banner: CompletionBannerState,
+        latestSaved: SavedMediaResult
+    ) {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            this,
+            REQUEST_OPEN_COMPLETE,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, COMPLETE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_mediaforge)
+            .setContentTitle(banner.title)
+            .setContentText(latestSaved.displayPath)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(banner.subtitle))
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(true)
+            .setSilent(true)
+
+        latestSaved.uri?.let { outputUri ->
+            val openMediaPendingIntent = PendingIntent.getBroadcast(
+                this,
+                REQUEST_OPEN_MEDIA,
+                OpenMediaReceiver.createIntent(this, outputUri, latestSaved.mimeType),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Open", openMediaPendingIntent)
+        }
+
+        notificationManager.notify(COMPLETION_NOTIFICATION_ID, builder.build())
+    }
+
     private fun stopSelfSafely() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -550,9 +610,13 @@ class EncodingService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "mediaforge_encoding"
+        private const val COMPLETE_CHANNEL_ID = "mediaforge_completed"
         private const val NOTIFICATION_ID = 1001
+        private const val COMPLETION_NOTIFICATION_ID = 1002
         private const val REQUEST_OPEN = 2001
         private const val REQUEST_CANCEL = 2002
+        private const val REQUEST_OPEN_COMPLETE = 2003
+        private const val REQUEST_OPEN_MEDIA = 2004
         private const val NOTIFY_THROTTLE_MS = 450L
 
         private const val ACTION_START = "com.mediaforge.app.action.START_ENCODE"

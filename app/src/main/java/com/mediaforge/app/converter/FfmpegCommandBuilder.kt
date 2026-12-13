@@ -4,6 +4,8 @@ import com.arthenica.ffmpegkit.FFmpegKitConfig
 
 object FfmpegCommandBuilder {
 
+    private val audioOnlyExtensions = setOf("opus", "m4a", "mp3", "flac", "ogg", "mka", "aac", "wav")
+
     fun buildFlags(settings: EncodeSettings, av1Encoder: String): String {
         return when (settings.presetMode) {
             PresetMode.REMUX_MKV -> "-c copy"
@@ -34,6 +36,10 @@ object FfmpegCommandBuilder {
     }
 
     fun outputExtension(settings: EncodeSettings, item: SelectedMediaItem?): String {
+        val customExt = settings.customOutputExtension?.trim()?.removePrefix(".")?.lowercase()
+        if (settings.editFlagsEnabled && !customExt.isNullOrBlank()) {
+            return customExt
+        }
         return when (settings.presetMode) {
             PresetMode.REMUX_MKV -> "mkv"
             PresetMode.HEVC -> "mp4"
@@ -55,6 +61,14 @@ object FfmpegCommandBuilder {
                 }
             }
         }
+    }
+
+    fun isAudioDestination(settings: EncodeSettings, outputExtension: String, activeFlags: String): Boolean {
+        if (outputExtension.lowercase() in audioOnlyExtensions) return true
+        if (settings.editFlagsEnabled) {
+            return activeFlags.contains("-vn") && outputExtension.lowercase() !in setOf("mkv", "mp4", "mov", "webm")
+        }
+        return settings.presetMode == PresetMode.AUDIO_ONLY
     }
 
     fun outputFileName(item: SelectedMediaItem, settings: EncodeSettings): String {

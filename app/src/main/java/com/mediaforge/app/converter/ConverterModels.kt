@@ -47,7 +47,9 @@ data class EncodeSettings(
     val hardwareCodec: HardwareCodec = HardwareCodec.HEVC,
     val audioOption: AudioOption = AudioOption.OPUS_128,
     val editFlagsEnabled: Boolean = false,
-    val customFlags: String = ""
+    val customFlags: String = "",
+    val customOutputExtension: String? = null,
+    val activeTemplateName: String? = null
 )
 
 data class EncodeProgressState(
@@ -68,6 +70,8 @@ data class CompletionBannerState(
     val isSuccess: Boolean,
     val title: String,
     val subtitle: String,
+    val outputUri: Uri? = null,
+    val outputMimeType: String? = null,
     val errorLog: String? = null
 )
 
