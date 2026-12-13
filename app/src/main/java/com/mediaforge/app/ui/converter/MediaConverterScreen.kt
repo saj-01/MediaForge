@@ -1,12 +1,20 @@
 package com.mediaforge.app.ui.converter
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.Formatter
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +27,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -30,10 +41,12 @@ import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
@@ -59,7 +72,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +87,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mediaforge.app.converter.AudioOption
@@ -76,6 +96,7 @@ import com.mediaforge.app.converter.EncodeProgressState
 import com.mediaforge.app.converter.EncodeSettings
 import com.mediaforge.app.converter.HardwareCodec
 import com.mediaforge.app.converter.HevcSpeedPreset
+import com.mediaforge.app.converter.LogLine
 import com.mediaforge.app.converter.MediaConverterUiState
 import com.mediaforge.app.converter.MediaConverterViewModel
 import com.mediaforge.app.converter.PresetMode
@@ -88,7 +109,9 @@ import kotlin.math.roundToInt
 fun MediaConverterScreen(
     viewModel: MediaConverterViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
 
     val openMultipleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -106,7 +129,30 @@ fun MediaConverterScreen(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Proceed with foreground service encoding regardless of permission choice.
+        viewModel.startEncode()
+    }
+
     val mediaMimeTypes = arrayOf("video/*", "audio/*")
+
+    val handleStartEncode: () -> Unit = {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !notificationPrompted &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPrompted = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startEncode()
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -129,7 +175,7 @@ fun MediaConverterScreen(
         bottomBar = {
             EncodeBottomBar(
                 uiState = uiState,
-                onStartEncode = viewModel::startEncode,
+                onStartEncode = handleStartEncode,
                 onCancelEncode = viewModel::cancelEncode
             )
         }
@@ -146,6 +192,13 @@ fun MediaConverterScreen(
                 CompletionBanner(
                     banner = banner,
                     onDismiss = viewModel::dismissBanner
+                )
+            }
+
+            if (uiState.progress.isRunning) {
+                EncodeProgressCard(
+                    progress = uiState.progress,
+                    onCancelEncode = viewModel::cancelEncode
                 )
             }
 
@@ -182,9 +235,11 @@ fun MediaConverterScreen(
                 onCustomFlagsChange = viewModel::updateCustomFlags
             )
 
-            if (uiState.progress.isRunning) {
-                EncodeProgressCard(progress = uiState.progress)
-            }
+            ConsoleLogsCard(
+                isExpanded = uiState.isConsoleExpanded,
+                logs = uiState.consoleLogs,
+                onToggleExpand = viewModel::toggleConsoleExpanded
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -744,17 +799,11 @@ private fun CommandPreviewCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (editFlagsEnabled) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "Custom",
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
+                        Text(
+                            text = "• Custom",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
                 Icon(
@@ -826,7 +875,181 @@ private fun CommandPreviewCard(
 }
 
 @Composable
-private fun EncodeProgressCard(progress: EncodeProgressState) {
+private fun ConsoleLogsCard(
+    isExpanded: Boolean,
+    logs: List<LogLine>,
+    onToggleExpand: () -> Unit
+) {
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    var autoScroll by rememberSaveable { mutableStateOf(true) }
+    var programmaticScrolling by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState, isExpanded) {
+        if (!isExpanded) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (!programmaticScrolling) {
+                    val info = listState.layoutInfo
+                    val totalItems = info.totalItemsCount
+                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index
+                    if (scrolling) {
+                        if (lastVisible != null && lastVisible < totalItems - 2) {
+                            autoScroll = false
+                        }
+                    } else {
+                        autoScroll = totalItems == 0 ||
+                            (lastVisible != null && lastVisible >= totalItems - 2)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(isExpanded, logs.lastOrNull()?.id) {
+        if (isExpanded && autoScroll && logs.isNotEmpty()) {
+            programmaticScrolling = true
+            try {
+                listState.scrollToItem(logs.lastIndex)
+            } finally {
+                programmaticScrolling = false
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Subject,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Console Logs",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (logs.isNotEmpty()) {
+                        Text(
+                            text = "${logs.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Last 500 lines",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = {
+                                val text = logs.joinToString("\n") { it.text }
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("FFmpeg Console Logs", text))
+                                Toast.makeText(context, "Copied logs", Toast.LENGTH_SHORT).show()
+                            },
+                            enabled = logs.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy Log")
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        if (logs.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = "No logs yet. Start an encode to stream FFmpeg output.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                items(
+                                    items = logs,
+                                    key = { it.id }
+                                ) { line ->
+                                    Text(
+                                        text = line.text,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EncodeProgressCard(
+    progress: EncodeProgressState,
+    onCancelEncode: () -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -845,26 +1068,25 @@ private fun EncodeProgressCard(progress: EncodeProgressState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val fileLabel = if (progress.totalCount > 1) {
-                    "File ${progress.currentIndex + 1}/${progress.totalCount} • ${progress.currentFileName}"
-                } else {
-                    progress.currentFileName
+                Column(modifier = Modifier.weight(1f)) {
+                    val queueText = "${progress.currentIndex + 1} of ${progress.totalCount}"
+                    Text(
+                        text = if (progress.totalCount > 1) "$queueText • ${progress.currentFileName}" else progress.currentFileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = fileLabel,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = progress.percentText,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                if (progress.percentText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = progress.percentText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             if (progress.progressFraction != null) {
@@ -878,19 +1100,29 @@ private fun EncodeProgressCard(progress: EncodeProgressState) {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                val statsParts = buildList {
+                    if (progress.elapsedText.isNotEmpty()) add("Elapsed ${progress.elapsedText}")
+                    if (progress.etaText.isNotEmpty()) add("ETA ${progress.etaText}")
+                    if (progress.speedText.isNotEmpty()) add(progress.speedText)
+                    if (progress.fpsText.isNotEmpty()) add(progress.fpsText)
+                }
                 Text(
-                    text = progress.timeText,
+                    text = statsParts.joinToString(" • "),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (progress.speedText.isNotEmpty()) {
-                    Text(
-                        text = progress.speedText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(
+                    onClick = onCancelEncode,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Cancel")
                 }
             }
         }

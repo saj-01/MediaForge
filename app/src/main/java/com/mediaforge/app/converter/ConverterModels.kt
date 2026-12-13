@@ -57,8 +57,10 @@ data class EncodeProgressState(
     val currentFileName: String = "",
     val progressFraction: Float? = null,
     val percentText: String = "",
-    val timeText: String = "",
+    val fpsText: String = "",
     val speedText: String = "",
+    val elapsedText: String = "",
+    val etaText: String = "",
     val currentSessionId: Long? = null
 )
 
@@ -69,13 +71,31 @@ data class CompletionBannerState(
     val errorLog: String? = null
 )
 
+data class PendingEncodeJob(
+    val files: List<SelectedMediaItem>,
+    val settings: EncodeSettings,
+    val activeFlags: String
+)
+
+data class EncodeJobSnapshot(
+    val progress: EncodeProgressState = EncodeProgressState(),
+    val completionBanner: CompletionBannerState? = null
+)
+
+data class LogLine(
+    val id: Long,
+    val text: String
+)
+
 data class MediaConverterUiState(
     val selectedFiles: List<SelectedMediaItem> = emptyList(),
     val settings: EncodeSettings = EncodeSettings(),
     val av1Encoder: String = "libsvtav1",
     val isCommandExpanded: Boolean = false,
+    val isConsoleExpanded: Boolean = false,
     val generatedFlags: String = "-c copy",
     val commandPreview: String = "",
     val progress: EncodeProgressState = EncodeProgressState(),
-    val completionBanner: CompletionBannerState? = null
+    val completionBanner: CompletionBannerState? = null,
+    val consoleLogs: List<LogLine> = emptyList()
 )
