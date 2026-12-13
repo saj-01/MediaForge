@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -76,7 +77,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +107,16 @@ fun EncodeTabContent(
     viewModel: MediaConverterViewModel
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var lastHapticBannerId by rememberSaveable { mutableStateOf(0L) }
+
+    LaunchedEffect(uiState.completionBanner?.id) {
+        val banner = uiState.completionBanner
+        if (banner != null && banner.id != lastHapticBannerId) {
+            lastHapticBannerId = banner.id
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
 
     val openMultipleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -140,6 +153,13 @@ fun EncodeTabContent(
                         mimeType = banner.outputMimeType
                     )
                 },
+                onShare = {
+                    OpenMediaHelper.shareMediaUri(
+                        context = context,
+                        uri = banner.outputUri,
+                        mimeType = banner.outputMimeType
+                    )
+                },
                 onDismiss = viewModel::dismissBanner
             )
         }
@@ -147,7 +167,10 @@ fun EncodeTabContent(
         if (uiState.progress.isRunning) {
             EncodeProgressCard(
                 progress = uiState.progress,
-                onCancelEncode = viewModel::cancelEncode
+                onCancelEncode = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    viewModel.cancelEncode()
+                }
             )
         }
 
@@ -164,7 +187,10 @@ fun EncodeTabContent(
             settings = uiState.settings,
             av1Encoder = uiState.av1Encoder,
             isEncoding = uiState.progress.isRunning,
-            onSelectPreset = viewModel::selectPreset,
+            onSelectPreset = { preset ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.selectPreset(preset)
+            },
             onHevcCrfChange = viewModel::updateHevcCrf,
             onHevcSpeedChange = viewModel::updateHevcSpeed,
             onH264CrfChange = viewModel::updateH264Crf,
@@ -203,6 +229,7 @@ fun EncodeActionBar(
     viewModel: MediaConverterViewModel
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var notificationPrompted by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -240,7 +267,10 @@ fun EncodeActionBar(
             ) {
                 if (uiState.progress.isRunning) {
                     FilledTonalButton(
-                        onClick = viewModel::cancelEncode,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.cancelEncode()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp),
@@ -264,7 +294,10 @@ fun EncodeActionBar(
                         else -> "Start Encode"
                     }
                     Button(
-                        onClick = handleStartEncode,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            handleStartEncode()
+                        },
                         enabled = fileCount > 0,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1195,6 +1228,7 @@ private fun EncodeProgressCard(
 private fun CompletionBanner(
     banner: CompletionBannerState,
     onOpen: () -> Unit,
+    onShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val containerColor = if (banner.isSuccess) {
@@ -1217,7 +1251,7 @@ private fun CompletionBanner(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1246,24 +1280,60 @@ private fun CompletionBanner(
                         color = contentColor.copy(alpha = 0.9f)
                     )
                 }
-                if (banner.outputUri != null) {
-                    TextButton(
-                        onClick = onOpen,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Open",
-                            color = contentColor,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss",
                         tint = contentColor
                     )
+                }
+            }
+
+            val metricParts = listOfNotNull(banner.sizeComparisonText, banner.elapsedText)
+            if (metricParts.isNotEmpty()) {
+                Text(
+                    text = metricParts.joinToString(" • "),
+                    modifier = Modifier.padding(end = 8.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = contentColor
+                )
+            }
+
+            if (banner.outputUri != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpen,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open")
+                    }
+                    TextButton(
+                        onClick = onShare,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Share",
+                            color = contentColor
+                        )
+                    }
                 }
             }
 

@@ -67,9 +67,12 @@ data class EncodeProgressState(
 )
 
 data class CompletionBannerState(
+    val id: Long = System.nanoTime(),
     val isSuccess: Boolean,
     val title: String,
     val subtitle: String,
+    val sizeComparisonText: String? = null,
+    val elapsedText: String? = null,
     val outputUri: Uri? = null,
     val outputMimeType: String? = null,
     val errorLog: String? = null

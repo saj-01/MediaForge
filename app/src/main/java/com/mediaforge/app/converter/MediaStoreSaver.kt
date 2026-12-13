@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
 data class SavedMediaResult(
     val uri: Uri?,
     val displayPath: String,
-    val mimeType: String
+    val mimeType: String,
+    val sizeBytes: Long
 )
 
 object MediaStoreSaver {
@@ -27,6 +28,7 @@ object MediaStoreSaver {
         extension: String,
         isAudioOnly: Boolean
     ): SavedMediaResult {
+        val sourceSizeBytes = sourceFile.length()
         val mimeType = mimeTypeForExtension(extension, isAudioOnly)
         val broadMimeType = if (isAudioOnly) "audio/*" else "video/*"
         val relativeFolder = if (isAudioOnly) {
@@ -67,7 +69,8 @@ object MediaStoreSaver {
                 return SavedMediaResult(
                     uri = itemUri,
                     displayPath = "$relativeFolder/$displayName",
-                    mimeType = broadMimeType
+                    mimeType = broadMimeType,
+                    sizeBytes = sourceSizeBytes
                 )
             } catch (e: Exception) {
                 resolver.delete(itemUri, null, null)
@@ -98,7 +101,8 @@ object MediaStoreSaver {
             return SavedMediaResult(
                 uri = scannedUri,
                 displayPath = "$relativeFolder/${targetFile.name}",
-                mimeType = broadMimeType
+                mimeType = broadMimeType,
+                sizeBytes = sourceSizeBytes
             )
         }
     }

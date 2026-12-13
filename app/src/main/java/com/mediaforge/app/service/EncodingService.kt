@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.arthenica.ffmpegkit.FFmpegKit
@@ -27,12 +28,14 @@ import com.mediaforge.app.converter.EncodingRepository
 import com.mediaforge.app.converter.FfmpegCommandBuilder
 import com.mediaforge.app.converter.MediaStoreSaver
 import com.mediaforge.app.converter.PendingEncodeJob
+import com.mediaforge.app.converter.PresetMode
 import com.mediaforge.app.converter.SavedMediaResult
 import com.mediaforge.app.converter.SelectedMediaItem
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +130,9 @@ class EncodingService : Service() {
         val savedResults = mutableListOf<SavedMediaResult>()
         var failureMessage: String? = null
         var lastWasAudioOnly = false
+        var totalInputBytes = 0L
+        var totalOutputBytes = 0L
+        val batchStartWallMs = SystemClock.elapsedRealtime()
 
         EncodingRepository.clearLogs()
         EncodingRepository.clearBanner()
@@ -229,6 +235,10 @@ class EncodingService : Service() {
                             isAudioOnly = isAudioDest
                         )
                         savedResults.add(savedResult)
+                        if (probedItem.sizeBytes > 0L) {
+                            totalInputBytes += probedItem.sizeBytes
+                        }
+                        totalOutputBytes += savedResult.sizeBytes
                     }
 
                     else -> {
@@ -253,6 +263,14 @@ class EncodingService : Service() {
 
             val destinationFolder = if (lastWasAudioOnly) "Music/MediaForge" else "Movies/MediaForge"
             val latestSaved = savedResults.lastOrNull()
+            val totalElapsedMs = (SystemClock.elapsedRealtime() - batchStartWallMs).coerceAtLeast(0L)
+            val elapsedSummary = "Elapsed ${formatElapsed(totalElapsedMs)}"
+            val sizeSummary = buildSizeComparisonSummary(
+                inputBytes = totalInputBytes,
+                outputBytes = totalOutputBytes,
+                isLosslessRemux = (!job.settings.editFlagsEnabled && job.settings.presetMode == PresetMode.REMUX_MKV) ||
+                    job.activeFlags.contains("-c copy")
+            )
             val banner = when {
                 isCancelRequested -> CompletionBannerState(
                     isSuccess = false,
@@ -262,6 +280,7 @@ class EncodingService : Service() {
                     } else {
                         "No files were saved."
                     },
+                    elapsedText = elapsedSummary,
                     outputUri = latestSaved?.uri,
                     outputMimeType = latestSaved?.mimeType
                 )
@@ -270,6 +289,7 @@ class EncodingService : Service() {
                     isSuccess = false,
                     title = "Encode failed",
                     subtitle = "Check Console Logs or FFmpeg flags.",
+                    elapsedText = elapsedSummary,
                     errorLog = failureMessage
                 )
 
@@ -277,6 +297,8 @@ class EncodingService : Service() {
                     isSuccess = true,
                     title = if (savedResults.size == 1) "Saved to $destinationFolder" else "Saved ${savedResults.size} files",
                     subtitle = savedResults.joinToString("\n") { it.displayPath },
+                    sizeComparisonText = sizeSummary,
+                    elapsedText = elapsedSummary,
                     outputUri = latestSaved?.uri,
                     outputMimeType = latestSaved?.mimeType
                 )
@@ -311,7 +333,14 @@ class EncodingService : Service() {
             ?.codec
             ?: item.audioCodec
 
-        return item.copy(durationMs = durationMs, audioCodec = audioCodec)
+        val infoSize = info.size?.toLongOrNull()?.takeIf { it > 0L }
+        val resolvedSize = if (item.sizeBytes > 0L) item.sizeBytes else (infoSize ?: 0L)
+
+        return item.copy(
+            sizeBytes = resolvedSize,
+            durationMs = durationMs,
+            audioCodec = audioCodec
+        )
     }
 
     private suspend fun executeEncodeWithTelemetry(
@@ -594,6 +623,27 @@ class EncodingService : Service() {
         activeTempFile = null
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun buildSizeComparisonSummary(
+        inputBytes: Long,
+        outputBytes: Long,
+        isLosslessRemux: Boolean
+    ): String? {
+        if (outputBytes <= 0L) return null
+        val afterText = Formatter.formatShortFileSize(applicationContext, outputBytes)
+        if (inputBytes <= 0L) return "Output $afterText"
+
+        val beforeText = Formatter.formatShortFileSize(applicationContext, inputBytes)
+        val deltaPercent = (((outputBytes - inputBytes).toDouble() / inputBytes.toDouble()) * 100.0).roundToInt()
+
+        val tag = when {
+            isLosslessRemux && abs(deltaPercent) <= 2 -> "Lossless remux"
+            deltaPercent < 0 -> "$deltaPercent%"
+            deltaPercent > 0 -> "+$deltaPercent%"
+            else -> "0%"
+        }
+        return "$beforeText → $afterText ($tag)"
     }
 
     private fun formatElapsed(ms: Long): String {
