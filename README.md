@@ -28,7 +28,7 @@ Grab the latest signed APK from the [Releases](https://github.com/saj-01/MediaFo
 
 | Encode | Inspect | Templates |
 | :---: | :---: | :---: |
-| <!-- <img src="docs/screenshots/encode.png" width="260" alt="Encode screen" /> --> | <!-- <img src="docs/screenshots/inspect.png" width="260" alt="Inspect screen" /> --> | <!-- <img src="docs/screenshots/templates.png" width="260" alt="Templates screen" /> --> |
+| <-- <img src="docs/screenshots/encode.png" width="260" alt="Encode screen" /> --> | <-- <img src="docs/screenshots/inspect.png" width="260" alt="Inspect screen" /> --> | <-- <img src="docs/screenshots/templates.png" width="260" alt="Templates screen" /> --> |
 
 ## Tech Stack & Privacy
 
